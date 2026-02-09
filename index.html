@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="X-UA-Compatible" content="ie=edge">
+    <title>靈感捕手 - 中文寫作素材生成工具</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap');
+        body { font-family: 'Noto Sans TC', sans-serif; background-color: #f8fafc; }
+        .animate-fade-in { animation: fadeIn 0.5s ease-out forwards; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .gradient-bg { background: linear-gradient(135deg, #2563eb 0%, #4f46e5 100%); }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        const MODEL_NAME = "gemini-2.5-flash-preview-09-2025";
+
+        const Icon = ({ name, size = 20, className = "" }) => {
+            useEffect(() => { if (window.lucide) window.lucide.createIcons(); }, [name]);
+            return <i data-lucide={name} className={className} style={{ width: size, height: size }}></i>;
+        };
+
+        const App = () => {
+            const [input, setInput] = useState('');
+            const [records, setRecords] = useState([]);
+            const [loading, setLoading] = useState(false);
+            const [error, setError] = useState(null);
+            const [apiKey, setApiKey] = useState('');
+            const [showSettings, setShowSettings] = useState(false);
+
+            useEffect(() => {
+                const savedKey = localStorage.getItem('gemini_api_key');
+                if (savedKey) setApiKey(savedKey);
+                else setShowSettings(true);
+            }, []);
+
+            const saveApiKey = (key) => {
+                localStorage.setItem('gemini_api_key', key);
+                setApiKey(key);
+                setShowSettings(false);
+                setError(null);
+            };
+
+            const generateContent = async (prompt) => {
+                if (!apiKey) throw new Error('請先點擊右上角設定 API Key');
+
+                const systemPrompt = `你是一位專業的寫作老師。針對主題生成3則具體、有畫面感的生活素材。回傳 JSON 格式：{"materials": ["素材1", "素材2", "素材3"]}`;
+
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: `主題：${prompt}` }] }],
+                        systemInstruction: { parts: [{ text: systemPrompt }] },
+                        generationConfig: { responseMimeType: "application/json" }
+                    })
+                });
+
+                if (!response.ok) {
+                    const data = await response.json();
+                    if (response.status === 401) throw new Error('API Key 無效，請點擊右上角重新設定。');
+                    throw new Error(data.error?.message || '生成失敗');
+                }
+                
+                const data = await response.json();
+                return JSON.parse(data.candidates[0].content.parts[0].text);
+            };
+
+            const handleGenerate = async (targetInput = input) => {
+                const query = targetInput.trim();
+                if (!query) return;
+                
+                setLoading(true);
+                setError(null);
+                try {
+                    const result = await generateContent(query);
+                    setRecords([{
+                        id: Date.now(),
+                        theme: query,
+                        materials: result.materials || [],
+                        timestamp: new Date().toLocaleTimeString()
+                    }, ...records]);
+                    setInput('');
+                } catch (err) {
+                    setError(err.message);
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            return (
+                <div className="min-h-screen pb-20">
+                    {/* Top Status Bar */}
+                    <div className={`px-4 py-2 text-center text-xs font-medium transition-all ${apiKey ? 'bg-emerald-50 text-emerald-600' : 'bg-amber-50 text-amber-600'}`}>
+                        {apiKey ? '● API 連線已就緒' : '○ 尚未設定 API Key，請點擊右上角設定'}
+                    </div>
+
+                    <div className="max-w-3xl mx-auto px-4 mt-8">
+                        <header className="flex items-center justify-between mb-12">
+                            <div className="flex items-center gap-4">
+                                <div className="p-3 gradient-bg rounded-2xl shadow-xl shadow-blue-200">
+                                    <Icon name="wand-2" className="text-white" />
+                                </div>
+                                <div>
+                                    <h1 className="text-2xl font-bold text-slate-800 tracking-tight">靈感捕手</h1>
+                                    <p className="text-slate-500 text-sm">讓 AI 為你的寫作注入靈魂</p>
+                                </div>
+                            </div>
+                            <button onClick={() => setShowSettings(true)} className="p-2 hover:bg-white rounded-full transition-all text-slate-400 hover:text-blue-600 border border-transparent hover:border-slate-100">
+                                <Icon name="settings" size={22} />
+                            </button>
+                        </header>
+
+                        {/* Input Area */}
+                        <div className="bg-white p-2 rounded-3xl shadow-xl shadow-slate-200/50 border border-slate-100 mb-10">
+                            <div className="flex items-center gap-2 p-2">
+                                <input
+                                    type="text"
+                                    value={input}
+                                    onChange={(e) => setInput(e.target.value)}
+                                    onKeyDown={(e) => e.key === 'Enter' && handleGenerate()}
+                                    placeholder="輸入主題，例如：遺憾的瞬間..."
+                                    className="flex-1 px-5 py-3 text-lg outline-none bg-transparent"
+                                    disabled={loading}
+                                />
+                                <button
+                                    onClick={() => handleGenerate()}
+                                    disabled={loading || !input.trim()}
+                                    className={`px-8 py-3 rounded-2xl font-bold text-white transition-all flex items-center gap-2 ${loading ? 'bg-slate-300' : 'gradient-bg hover:scale-105 active:scale-95'}`}
+                                >
+                                    {loading ? <Icon name="refresh-cw" className="animate-spin" /> : <Icon name="zap" size={18} />}
+                                    <span>{loading ? '生成中' : '激發靈感'}</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        {error && (
+                            <div className="mb-8 p-4 bg-red-50 border border-red-100 rounded-2xl flex items-start gap-3 text-red-600 animate-fade-in">
+                                <Icon name="alert-circle" size={20} className="mt-0.5" />
+                                <div className="text-sm font-medium">{error}</div>
+                            </div>
+                        )}
+
+                        {/* Content */}
+                        <div className="space-y-8">
+                            {records.length === 0 ? (
+                                <div className="text-center py-16">
+                                    <div className="inline-flex p-6 bg-slate-100 rounded-full mb-4 text-slate-300">
+                                        <Icon name="edit-3" size={40} />
+                                    </div>
+                                    <h3 className="text-slate-400 font-medium">還沒有任何紀錄</h3>
+                                    <div className="mt-6 flex flex-wrap justify-center gap-2">
+                                        {['夏天的回憶', '第一次失敗', '窗外的風景'].map(tag => (
+                                            <button key={tag} onClick={() => { setInput(tag); handleGenerate(tag); }} className="px-4 py-1.5 rounded-full border border-slate-200 text-sm text-slate-500 hover:border-blue-400 hover:text-blue-600 transition-all bg-white">
+                                                試試「{tag}」
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            ) : (
+                                records.map((record) => (
+                                    <div key={record.id} className="bg-white rounded-[2rem] p-8 shadow-sm border border-slate-100 animate-fade-in relative group">
+                                        <div className="flex justify-between items-center mb-6">
+                                            <div className="px-4 py-1.5 bg-blue-50 text-blue-700 rounded-xl text-sm font-bold flex items-center gap-2">
+                                                <Icon name="bookmark" size={14} /> {record.theme}
+                                            </div>
+                                            <span className="text-xs text-slate-300 font-medium tracking-widest uppercase">{record.timestamp}</span>
+                                        </div>
+                                        <div className="space-y-6">
+                                            {record.materials.map((m, idx) => (
+                                                <div key={idx} className="relative pl-8">
+                                                    <span className="absolute left-0 top-0 text-3xl font-black text-slate-100 leading-none">{idx + 1}</span>
+                                                    <p className="text-slate-600 leading-relaxed relative z-10">{m}</p>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Settings Modal */}
+                    {showSettings && (
+                        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-6">
+                            <div className="bg-white p-8 rounded-[2.5rem] max-w-md w-full shadow-2xl animate-fade-in">
+                                <div className="flex justify-between items-start mb-6">
+                                    <h2 className="text-2xl font-black text-slate-800 flex items-center gap-3">
+                                        <Icon name="key" className="text-blue-600" /> API 設定
+                                    </h2>
+                                    <button onClick={() => setShowSettings(false)} className="text-slate-400 hover:text-slate-600">
+                                        <Icon name="x" />
+                                    </button>
+                                </div>
+                                <p className="text-slate-500 mb-6 text-sm leading-relaxed">
+                                    本工具使用 Google Gemini 模型。請輸入您的 API Key（儲存在本地瀏覽器）。<br/>
+                                    <a href="https://aistudio.google.com/app/apikey" target="_blank" className="text-blue-600 font-bold underline mt-2 inline-block">免費申請 API Key ➔</a>
+                                </p>
+                                <input 
+                                    type="password"
+                                    placeholder="貼上您的 API Key..."
+                                    className="w-full px-5 py-3 bg-slate-100 rounded-2xl mb-6 outline-none focus:ring-2 focus:ring-blue-500 border-2 border-transparent transition-all"
+                                    onKeyDown={(e) => e.key === 'Enter' && saveApiKey(e.target.value)}
+                                    defaultValue={apiKey}
+                                />
+                                <button 
+                                    onClick={(e) => saveApiKey(e.target.previousSibling.value)}
+                                    className="w-full gradient-bg text-white py-4 rounded-2xl font-bold shadow-lg shadow-blue-200"
+                                >確認儲存</button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
